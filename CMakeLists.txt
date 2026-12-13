@@ -39,6 +39,7 @@ add_library(http_core STATIC
     src/response.cpp
     src/server.cpp
     src/storage.cpp
+    src/thread_pool.cpp
 )
 target_include_directories(http_core PUBLIC src)
 
@@ -73,6 +74,7 @@ if(BUILD_TESTS)
         tests/test_server.cpp
         tests/test_storage.cpp
         tests/test_handler.cpp
+        tests/test_thread_pool.cpp
     )
     target_link_libraries(unit_tests PRIVATE http_core GTest::gtest_main)
     include(GoogleTest)

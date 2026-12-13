@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <vector>
 #include <chrono>
 #include <string>
 #include <thread>
@@ -18,7 +19,9 @@ namespace {
 // Запускает сервер на свободном порту в отдельном потоке и останавливает при выходе из области видимости.
 class RunningServer {
 public:
-    RunningServer() : thread_([this] { server_.run(stop_); }) {}
+explicit RunningServer(unsigned threads = 1)
+    : server_(0, threads),
+      thread_([this] { server_.run(stop_); }) {}
     ~RunningServer() {
         stop_.store(true);
         thread_.join();
@@ -210,4 +213,49 @@ TEST(Server, StopsPromptlyEvenWithIdleKeepAliveConnection) {
     }
     const auto elapsed = std::chrono::steady_clock::now() - start;
     EXPECT_LT(elapsed, std::chrono::seconds(2));
+}
+
+
+TEST(Server, MultipleClientsAreServedByThreadPool) {
+
+    RunningServer server(4);
+
+    constexpr int client_count = 12;
+
+    std::atomic<int> successful{0};
+
+    std::vector<std::thread> clients;
+
+    for (int i = 0; i < client_count; ++i) {
+
+        clients.emplace_back([&]() {
+
+            Client client(server.port());
+
+            client.send(
+                "GET /health HTTP/1.1\r\n"
+                "Host: localhost\r\n"
+                "Connection: close\r\n"
+                "\r\n"
+            );
+
+            const std::string response =
+                client.read_response();
+
+            if (
+                response.rfind(
+                    "HTTP/1.1 200 OK",
+                    0
+                ) == 0
+            ) {
+                successful.fetch_add(1);
+            }
+        });
+    }
+
+    for (auto& client : clients) {
+        client.join();
+    }
+
+    EXPECT_EQ(successful.load(), client_count);
 }
