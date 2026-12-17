@@ -1,4 +1,3 @@
-
 #include "storage.hpp"
 
 #include <algorithm>

@@ -7,6 +7,8 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <memory>
+#include <vector>
 #include <chrono>
 #include <string>
 #include <thread>
@@ -18,7 +20,9 @@ namespace {
 // Запускает сервер на свободном порту в отдельном потоке и останавливает при выходе из области видимости.
 class RunningServer {
 public:
-    RunningServer() : thread_([this] { server_.run(stop_); }) {}
+explicit RunningServer(unsigned threads = 1)
+    : server_(0, threads),
+      thread_([this] { server_.run(stop_); }) {}
     ~RunningServer() {
         stop_.store(true);
         thread_.join();
@@ -210,4 +214,124 @@ TEST(Server, StopsPromptlyEvenWithIdleKeepAliveConnection) {
     }
     const auto elapsed = std::chrono::steady_clock::now() - start;
     EXPECT_LT(elapsed, std::chrono::seconds(2));
+}
+
+
+TEST(Server, MultipleClientsAreServedByThreadPool) {
+
+    RunningServer server(4);
+
+    constexpr int client_count = 12;
+
+    std::atomic<int> successful{0};
+
+    std::vector<std::thread> clients;
+
+    for (int i = 0; i < client_count; ++i) {
+
+        clients.emplace_back([&]() {
+
+            Client client(server.port());
+
+            client.send(
+                "GET /health HTTP/1.1\r\n"
+                "Host: localhost\r\n"
+                "Connection: close\r\n"
+                "\r\n"
+            );
+
+            const std::string response =
+                client.read_response();
+
+            if (
+                response.rfind(
+                    "HTTP/1.1 200 OK",
+                    0
+                ) == 0
+            ) {
+                successful.fetch_add(1);
+            }
+        });
+    }
+
+    for (auto& client : clients) {
+        client.join();
+    }
+
+    EXPECT_EQ(successful.load(), client_count);
+}
+
+// Keep-alive соединений больше, чем Worker. Если Worker держит соединение
+// до закрытия, лишние клиенты ждут таймаута простоя и не получают ответа.
+// Здесь все соединения открыты одновременно и делают запросы по очереди.
+TEST(Server, MoreKeepAliveConnectionsThanWorkers) {
+    RunningServer server(2);
+
+    constexpr int connection_count = 16;
+    constexpr int rounds = 5;
+
+    std::vector<std::unique_ptr<Client>> clients;
+    for (int i = 0; i < connection_count; ++i) {
+        clients.push_back(std::make_unique<Client>(server.port()));
+    }
+
+    const auto start = std::chrono::steady_clock::now();
+
+    for (int round = 0; round < rounds; ++round) {
+        for (int i = 0; i < connection_count; ++i) {
+            clients[i]->send("GET /health HTTP/1.1\r\nHost: x\r\n\r\n");
+            const std::string r = clients[i]->read_response();
+            ASSERT_TRUE(r.rfind("HTTP/1.1 200 OK", 0) == 0)
+                << "round " << round << ", client " << i << ": " << r;
+        }
+    }
+
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(2));
+}
+
+// Параллельные клиенты с keep-alive бьют в один объект: итог ровно n * k.
+TEST(Server, ConcurrentKeepAliveIncrementsAreAtomic) {
+    RunningServer server(4);
+
+    {
+        Client c(server.port());
+        const std::string body = R"({"name":"hot","value":0})";
+        c.send(
+            "POST /items HTTP/1.1\r\nContent-Type: application/json\r\n"
+            "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body);
+        const std::string created = c.read_response();
+        ASSERT_TRUE(created.rfind("HTTP/1.1 201", 0) == 0) << created;
+        ASSERT_TRUE(contains(created, "\"id\":1")) << created;
+    }
+
+    constexpr int client_count = 32;
+    constexpr int per_client = 50;
+
+    std::vector<std::thread> threads;
+    std::atomic<int> ok{0};
+
+    for (int i = 0; i < client_count; ++i) {
+        threads.emplace_back([&] {
+            Client c(server.port());
+            for (int k = 0; k < per_client; ++k) {
+                c.send(
+                    "POST /items/1/increment HTTP/1.1\r\n"
+                    "Content-Type: application/json\r\n"
+                    "Content-Length: 11\r\n\r\n{\"delta\":1}");
+                if (c.read_response().rfind("HTTP/1.1 200", 0) == 0) {
+                    ok.fetch_add(1);
+                }
+            }
+        });
+    }
+    for (auto& t : threads) {
+        t.join();
+    }
+
+    EXPECT_EQ(ok.load(), client_count * per_client);
+
+    Client c(server.port());
+    c.send("GET /items/1 HTTP/1.1\r\n\r\n");
+    const std::string r = c.read_response();
+    EXPECT_TRUE(contains(r, "\"value\":" + std::to_string(client_count * per_client))) << r;
 }
