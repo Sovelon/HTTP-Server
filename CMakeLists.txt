@@ -36,6 +36,7 @@ add_library(http_core STATIC
     src/config.cpp
     src/handler.cpp
     src/http_parser.cpp
+    src/poller.cpp
     src/response.cpp
     src/server.cpp
     src/storage.cpp
@@ -50,6 +51,14 @@ target_link_libraries(http_core
 )
 
 target_compile_options(http_core PRIVATE -Wall -Wextra -Wpedantic)
+
+# На Linux Acceptor использует epoll. Эта опция включает poll и на Linux,
+# чтобы сравнить два способа ожидания событий (см. PERF.md):
+#   cmake -B build-poll -DCMAKE_BUILD_TYPE=Release -DHTTP_FORCE_POLL=ON
+option(HTTP_FORCE_POLL "Use poll() instead of epoll() on Linux" OFF)
+if(HTTP_FORCE_POLL)
+    target_compile_definitions(http_core PUBLIC HTTP_FORCE_POLL)
+endif()
 
 # Итоговый бинарник: ./build/server (требование задания).
 add_executable(server
