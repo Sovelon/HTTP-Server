@@ -7,6 +7,8 @@
 
 namespace http {
 
+struct Connection;
+
 class Server {
 public:
     // port = 0 означает автоматический выбор свободного порта.
@@ -26,11 +28,21 @@ public:
     }
 
     // Запускает Acceptor и фиксированный пул Worker.
+    //
+    // Acceptor (вызывающий поток) через poll() следит за слушающим
+    // сокетом и за всеми простаивающими keep-alive соединениями.
+    // Соединение, в котором появились данные, кладётся в общую
+    // очередь пула. Worker отвечает на все уже пришедшие запросы
+    // и возвращает соединение Acceptor, а не держит его до закрытия.
     void run(const std::atomic<bool>& stop);
 
 private:
-    void serve_connection(
-        int fd,
+    // Выполняется в Worker. Читает доступные данные и отвечает
+    // на все полностью пришедшие запросы.
+    // true — соединение нужно вернуть Acceptor для ожидания
+    // следующих запросов, false — соединение нужно закрыть.
+    bool serve_ready(
+        Connection& connection,
         const std::atomic<bool>& stop
     );
 
