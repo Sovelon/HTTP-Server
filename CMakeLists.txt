@@ -67,6 +67,14 @@ add_executable(server
 target_link_libraries(server PRIVATE http_core Threads::Threads)
 target_compile_options(server PRIVATE -Wall -Wextra -Wpedantic)
 
+# Клиент интеграционного теста на гонку: ./build/race_client,
+# запускается через scripts/race_test.sh.
+add_executable(race_client
+    tools/race_client.cpp
+)
+target_link_libraries(race_client PRIVATE Threads::Threads)
+target_compile_options(race_client PRIVATE -Wall -Wextra -Wpedantic)
+
 if(BUILD_TESTS)
     include(FetchContent)
     FetchContent_Declare(googletest
