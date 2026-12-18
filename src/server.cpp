@@ -4,7 +4,6 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -24,6 +23,7 @@
 
 #include "handler.hpp"
 #include "http_parser.hpp"
+#include "poller.hpp"
 #include "response.hpp"
 #include "thread_pool.hpp"
 
@@ -60,6 +60,8 @@ namespace {
 
 using ConnectionPtr = std::shared_ptr<Connection>;
 
+// Как долго Acceptor ждёт событий, прежде чем проверить флаг остановки
+// и таймауты простоя.
 constexpr int kPollIntervalMs = 100;
 
 // Простаивающее keep-alive соединение закрывается через это время.
@@ -365,13 +367,15 @@ void Server::run(const std::atomic<bool>& stop) {
     // поэтому Worker не обратятся к уже разрушенному returns.
     ReturnChannel returns;
 
+    Poller poller(listen_fd_, returns.read_fd());
+
     ThreadPool pool(threads_);
 
     // Соединения, которые ждут следующего запроса.
     // Ими владеет только поток Acceptor.
     std::unordered_map<int, ConnectionPtr> idle;
 
-    std::vector<pollfd> fds;
+    Poller::Events events;
 
     auto dispatch = [&](ConnectionPtr connection) {
         // Если пул уже остановлен, задача не будет принята,
@@ -422,7 +426,9 @@ void Server::run(const std::atomic<bool>& stop) {
 
             // Новое соединение ждёт первого запроса так же,
             // как и простаивающее keep-alive соединение.
-            idle.emplace(client, std::move(connection));
+            if (poller.add(client)) {
+                idle.emplace(client, std::move(connection));
+            }
         }
     };
 
@@ -431,6 +437,7 @@ void Server::run(const std::atomic<bool>& stop) {
 
         for (auto it = idle.begin(); it != idle.end();) {
             if (now - it->second->last_activity > kIdleTimeout) {
+                poller.remove(it->first);
                 it = idle.erase(it);
             } else {
                 ++it;
@@ -442,51 +449,27 @@ void Server::run(const std::atomic<bool>& stop) {
 
     while (!stop.load()) {
 
+        // Соединения, которые вернули Worker, снова ждут запросов.
         for (ConnectionPtr& connection : returns.take()) {
             const int fd = connection->fd;
-            idle.emplace(fd, std::move(connection));
-        }
 
-        fds.clear();
-        fds.push_back({listen_fd_, POLLIN, 0});
-        fds.push_back({returns.read_fd(), POLLIN, 0});
-
-        for (const auto& [fd, connection] : idle) {
-            fds.push_back({fd, POLLIN, 0});
-        }
-
-        const int ready = ::poll(
-            fds.data(),
-            static_cast<nfds_t>(fds.size()),
-            kPollIntervalMs
-        );
-
-        if (ready < 0) {
-            if (errno == EINTR) {
-                continue;
+            if (poller.rearm(fd)) {
+                idle.emplace(fd, std::move(connection));
             }
-
-            throw_errno("poll");
+            // Иначе connection уничтожится здесь и закроет fd.
         }
 
-        if (fds[0].revents & (POLLERR | POLLNVAL)) {
-            throw std::runtime_error(
-                "listening socket poll error"
-            );
-        }
+        poller.wait(kPollIntervalMs, events);
 
-        if (fds[1].revents & POLLIN) {
+        if (events.wake_ready) {
             returns.drain_wakeups();
         }
 
         // Данные, разрыв или ошибка — во всех случаях соединение
         // уходит Worker: он прочитает данные или увидит закрытие.
-        for (std::size_t i = 2; i < fds.size(); ++i) {
-            if (fds[i].revents == 0) {
-                continue;
-            }
-
-            auto it = idle.find(fds[i].fd);
+        // Poller уже снял эти соединения с наблюдения.
+        for (const int fd : events.ready) {
+            auto it = idle.find(fd);
 
             if (it == idle.end()) {
                 continue;
@@ -495,14 +478,10 @@ void Server::run(const std::atomic<bool>& stop) {
             ConnectionPtr connection = std::move(it->second);
             idle.erase(it);
 
-            if (fds[i].revents & POLLNVAL) {
-                continue;
-            }
-
             dispatch(std::move(connection));
         }
 
-        if (fds[0].revents & POLLIN) {
+        if (events.listen_ready) {
             accept_new();
         }
 

@@ -5,6 +5,7 @@
 #include <iostream>
 
 #include "config.hpp"
+#include "poller.hpp"
 #include "server.hpp"
 
 namespace {
@@ -72,6 +73,8 @@ int main(int argc, char** argv) {
             << server.port()
             << " (threads="
             << args.config.threads
+            << ", poller="
+            << http::Poller::backend()
             << ")"
             << std::endl;
 
