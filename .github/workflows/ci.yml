@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    name: Release build, unit tests, race test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # Стандартная команда сборки из задания (без тестов, без сети).
+      - name: Build (standard command)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+
+      - name: Build unit tests
+        run: |
+          cmake -B build-tests -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON
+          cmake --build build-tests -j
+
+      - name: Unit tests
+        run: ./build-tests/unit_tests
+
+      - name: Race test (1000 clients x 100 increments)
+        run: scripts/race_test.sh build 1000 100
+
+  sanitizers:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ThreadSanitizer
+            flags: -fsanitize=thread -g
+            options: TSAN_OPTIONS=halt_on_error=1
+          - name: AddressSanitizer + UBSan
+            flags: -fsanitize=address,undefined -fno-sanitize-recover=undefined -g
+            options: ASAN_OPTIONS=halt_on_error=1
+    steps:
+      - uses: actions/checkout@v4
+
+      # TSan не работает с сильной рандомизацией адресов новых ядер.
+      - name: Lower ASLR entropy for TSan
+        if: matrix.name == 'ThreadSanitizer'
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: Build with sanitizer
+        run: |
+          cmake -B build-san -DBUILD_TESTS=ON -DCMAKE_CXX_FLAGS="${{ matrix.flags }}"
+          cmake --build build-san -j
+
+      # Санитайзером проверяется сервер, клиент теста собирается обычным.
+      - name: Build race client
+        run: |
+          cmake -B build-client -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-client -j --target race_client
+
+      - name: Unit tests
+        run: env ${{ matrix.options }} ./build-san/unit_tests
+
+      - name: Race test under sanitizer
+        run: env ${{ matrix.options }} CLIENT=build-client/race_client scripts/race_test.sh build-san 1000 100

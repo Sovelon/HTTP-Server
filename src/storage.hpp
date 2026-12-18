@@ -1,10 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
+#include <mutex>
 #include <optional>
 #include <shared_mutex>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace http {
@@ -30,6 +31,21 @@ struct StorageResult {
     StorageStatus status = StorageStatus::Ok;
     std::optional<Item> item;
 };
+
+// Стратегия блокировки хранилища.
+// По умолчанию один std::mutex на всё хранилище: критические секции
+// короткие (поиск в std::map и копирование Item), и на замерах обычный
+// mutex быстрее std::shared_mutex и при чтении, и при смешанной нагрузке
+// (см. PERF.md). Сборка с -DHTTP_STORAGE_SHARED_MUTEX=ON включает
+// std::shared_mutex (параллельные чтения) для сравнения.
+#ifdef HTTP_STORAGE_SHARED_MUTEX
+using StorageMutex = std::shared_mutex;
+using StorageReadLock = std::shared_lock<std::shared_mutex>;
+#else
+using StorageMutex = std::mutex;
+using StorageReadLock = std::unique_lock<std::mutex>;
+#endif
+using StorageWriteLock = std::unique_lock<StorageMutex>;
 
 // Хранилище объектов Item.
 class Storage {
@@ -78,15 +94,18 @@ public:
     );
 
 private:
-    // Все объекты хранятся по ID.
-    std::unordered_map<std::uint64_t, Item> items_;
+    // Все объекты хранятся по ID в порядке возрастания.
+    // std::map, а не unordered_map: GET /items отдаёт страницу по порядку id,
+    // и с упорядоченным контейнером не нужно копировать и сортировать
+    // всё хранилище на каждый запрос списка (см. PERF.md).
+    std::map<std::uint64_t, Item> items_;
 
     // Следующий свободный ID.
     std::uint64_t next_id_ = 1;
 
-    // Несколько потоков могут одновременно читать хранилище.
-    // Изменение данных допускается только одним потоком.
-    mutable std::shared_mutex mutex_;
+    // Защищает items_ и next_id_. Все методы держат его только на время
+    // работы с контейнером и возвращают копии Item.
+    mutable StorageMutex mutex_;
 };
 
 } // namespace http

@@ -60,12 +60,27 @@ if(HTTP_FORCE_POLL)
     target_compile_definitions(http_core PUBLIC HTTP_FORCE_POLL)
 endif()
 
+# Хранилище по умолчанию на одном std::mutex. Эта опция включает
+# std::shared_mutex, чтобы сравнить две стратегии блокировки (см. PERF.md).
+option(HTTP_STORAGE_SHARED_MUTEX "Use std::shared_mutex instead of std::mutex in Storage" OFF)
+if(HTTP_STORAGE_SHARED_MUTEX)
+    target_compile_definitions(http_core PUBLIC HTTP_STORAGE_SHARED_MUTEX)
+endif()
+
 # Итоговый бинарник: ./build/server (требование задания).
 add_executable(server
     src/main.cpp
 )
 target_link_libraries(server PRIVATE http_core Threads::Threads)
 target_compile_options(server PRIVATE -Wall -Wextra -Wpedantic)
+
+# Клиент интеграционного теста на гонку: ./build/race_client,
+# запускается через scripts/race_test.sh.
+add_executable(race_client
+    tools/race_client.cpp
+)
+target_link_libraries(race_client PRIVATE Threads::Threads)
+target_compile_options(race_client PRIVATE -Wall -Wextra -Wpedantic)
 
 if(BUILD_TESTS)
     include(FetchContent)

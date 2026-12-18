@@ -1,6 +1,7 @@
 #include "storage.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -13,7 +14,7 @@ namespace http {
 // --------------------------------------------------
 
 Item Storage::create(const std::string& name, std::int64_t value) {
-    std::unique_lock lock(mutex_);
+    StorageWriteLock lock(mutex_);
 
     if (next_id_ == 0) {
         throw std::overflow_error("Item ID overflow");
@@ -35,7 +36,7 @@ Item Storage::create(const std::string& name, std::int64_t value) {
 // --------------------------------------------------
 
 std::optional<Item> Storage::get(std::uint64_t id) const {
-    std::shared_lock lock(mutex_);
+    StorageReadLock lock(mutex_);
 
     const auto it = items_.find(id);
 
@@ -54,37 +55,30 @@ std::vector<Item> Storage::get_all(
     std::size_t offset,
     std::size_t limit
 ) const {
-    std::shared_lock lock(mutex_);
+    StorageReadLock lock(mutex_);
 
-    std::vector<Item> result;
-    result.reserve(items_.size());
-
-    for (const auto& [id, item] : items_) {
-        (void)id;
-        result.push_back(item);
-    }
-
-    // unordered_map не гарантирует порядок.
-    // Сортируем по ID для стабильного результата.
-    std::sort(
-        result.begin(),
-        result.end(),
-        [](const Item& a, const Item& b) {
-            return a.id < b.id;
-        }
-    );
-
-    if (offset >= result.size() || limit == 0) {
+    if (offset >= items_.size() || limit == 0) {
         return {};
     }
 
-    const std::size_t end =
-        offset + std::min(limit, result.size() - offset);
-
-    return std::vector<Item>(
-        result.begin() + static_cast<std::ptrdiff_t>(offset),
-        result.begin() + static_cast<std::ptrdiff_t>(end)
+    // items_ уже упорядочен по id: пропускаем offset элементов
+    // и копируем только страницу. Под блокировкой O(offset + limit),
+    // а не копирование и сортировка всего хранилища.
+    auto it = std::next(
+        items_.begin(),
+        static_cast<std::ptrdiff_t>(offset)
     );
+
+    const std::size_t count = std::min(limit, items_.size() - offset);
+
+    std::vector<Item> result;
+    result.reserve(count);
+
+    for (std::size_t i = 0; i < count; ++i, ++it) {
+        result.push_back(it->second);
+    }
+
+    return result;
 }
 
 // --------------------------------------------------
@@ -97,7 +91,7 @@ StorageResult Storage::update(
     std::int64_t value,
     std::optional<std::uint64_t> expected_version
 ) {
-    std::unique_lock lock(mutex_);
+    StorageWriteLock lock(mutex_);
 
     const auto it = items_.find(id);
 
@@ -130,7 +124,7 @@ StorageResult Storage::patch(
     std::optional<std::int64_t> value,
     std::optional<std::uint64_t> expected_version
 ) {
-    std::unique_lock lock(mutex_);
+    StorageWriteLock lock(mutex_);
 
     const auto it = items_.find(id);
 
@@ -169,7 +163,7 @@ StorageResult Storage::patch(
 // --------------------------------------------------
 
 StorageStatus Storage::remove(std::uint64_t id) {
-    std::unique_lock lock(mutex_);
+    StorageWriteLock lock(mutex_);
 
     const auto it = items_.find(id);
 
@@ -190,7 +184,7 @@ StorageResult Storage::increment(
     std::uint64_t id,
     std::int64_t delta
 ) {
-    std::unique_lock lock(mutex_);
+    StorageWriteLock lock(mutex_);
 
     const auto it = items_.find(id);
 
