@@ -14,7 +14,7 @@ namespace http {
 // --------------------------------------------------
 
 Item Storage::create(const std::string& name, std::int64_t value) {
-    std::unique_lock lock(mutex_);
+    StorageWriteLock lock(mutex_);
 
     if (next_id_ == 0) {
         throw std::overflow_error("Item ID overflow");
@@ -36,7 +36,7 @@ Item Storage::create(const std::string& name, std::int64_t value) {
 // --------------------------------------------------
 
 std::optional<Item> Storage::get(std::uint64_t id) const {
-    std::shared_lock lock(mutex_);
+    StorageReadLock lock(mutex_);
 
     const auto it = items_.find(id);
 
@@ -55,7 +55,7 @@ std::vector<Item> Storage::get_all(
     std::size_t offset,
     std::size_t limit
 ) const {
-    std::shared_lock lock(mutex_);
+    StorageReadLock lock(mutex_);
 
     if (offset >= items_.size() || limit == 0) {
         return {};
@@ -91,7 +91,7 @@ StorageResult Storage::update(
     std::int64_t value,
     std::optional<std::uint64_t> expected_version
 ) {
-    std::unique_lock lock(mutex_);
+    StorageWriteLock lock(mutex_);
 
     const auto it = items_.find(id);
 
@@ -124,7 +124,7 @@ StorageResult Storage::patch(
     std::optional<std::int64_t> value,
     std::optional<std::uint64_t> expected_version
 ) {
-    std::unique_lock lock(mutex_);
+    StorageWriteLock lock(mutex_);
 
     const auto it = items_.find(id);
 
@@ -163,7 +163,7 @@ StorageResult Storage::patch(
 // --------------------------------------------------
 
 StorageStatus Storage::remove(std::uint64_t id) {
-    std::unique_lock lock(mutex_);
+    StorageWriteLock lock(mutex_);
 
     const auto it = items_.find(id);
 
@@ -184,7 +184,7 @@ StorageResult Storage::increment(
     std::uint64_t id,
     std::int64_t delta
 ) {
-    std::unique_lock lock(mutex_);
+    StorageWriteLock lock(mutex_);
 
     const auto it = items_.find(id);
 

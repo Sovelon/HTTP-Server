@@ -60,6 +60,13 @@ if(HTTP_FORCE_POLL)
     target_compile_definitions(http_core PUBLIC HTTP_FORCE_POLL)
 endif()
 
+# Хранилище по умолчанию на одном std::mutex. Эта опция включает
+# std::shared_mutex, чтобы сравнить две стратегии блокировки (см. PERF.md).
+option(HTTP_STORAGE_SHARED_MUTEX "Use std::shared_mutex instead of std::mutex in Storage" OFF)
+if(HTTP_STORAGE_SHARED_MUTEX)
+    target_compile_definitions(http_core PUBLIC HTTP_STORAGE_SHARED_MUTEX)
+endif()
+
 # Итоговый бинарник: ./build/server (требование задания).
 add_executable(server
     src/main.cpp
