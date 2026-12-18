@@ -1,10 +1,10 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <shared_mutex>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace http {
@@ -78,8 +78,11 @@ public:
     );
 
 private:
-    // Все объекты хранятся по ID.
-    std::unordered_map<std::uint64_t, Item> items_;
+    // Все объекты хранятся по ID в порядке возрастания.
+    // std::map, а не unordered_map: GET /items отдаёт страницу по порядку id,
+    // и с упорядоченным контейнером не нужно копировать и сортировать
+    // всё хранилище на каждый запрос списка (см. PERF.md).
+    std::map<std::uint64_t, Item> items_;
 
     // Следующий свободный ID.
     std::uint64_t next_id_ = 1;
