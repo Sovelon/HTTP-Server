@@ -253,19 +253,19 @@ ItemRoute parse_item_route(std::string_view path) {
 Response storage_error(const StorageResult& result) {
     switch (result.status) {
         case StorageStatus::NotFound:
-            return error_response(404, "item not found");
+            return error_response(404, "Not Found");
 
         case StorageStatus::VersionConflict:
-            return error_response(409, "version conflict");
+            return error_response(409, "Version conflict");
 
         case StorageStatus::ValueOverflow:
-            return error_response(400, "value overflow");
+            return error_response(400, "Value overflow");
 
         case StorageStatus::Ok:
             break;
     }
 
-    return error_response(500, "internal server error");
+    return error_response(500, "Internal Server Error");
 }
 
 // --------------------------------------------------
@@ -274,7 +274,7 @@ Response storage_error(const StorageResult& result) {
 
 Response handle_health(const Request& request) {
     if (request.method != Method::Get) {
-        Response response = error_response(405, "method not allowed");
+        Response response = error_response(405, "Method Not Allowed");
         response.extra_headers.emplace_back("Allow", "GET");
         return response;
     }
@@ -295,7 +295,7 @@ Response handle_items_collection(
         std::size_t limit = 100;
 
         if (!parse_pagination(request.query, offset, limit)) {
-            return error_response(400, "invalid pagination parameters");
+            return error_response(400, "Invalid pagination parameters");
         }
 
         const auto items = storage.get_all(offset, limit);
@@ -313,17 +313,17 @@ Response handle_items_collection(
         json body;
 
         if (!parse_json_body(request, body)) {
-            return error_response(400, "invalid JSON object");
+            return error_response(400, "Invalid JSON");
         }
 
         if (!body.contains("name") || !body["name"].is_string()) {
-            return error_response(400, "name must be a string");
+            return error_response(400, "Name must be a string");
         }
 
         std::int64_t value = 0;
 
         if (!get_int64(body, "value", value)) {
-            return error_response(400, "value must be an integer");
+            return error_response(400, "Value must be an integer");
         }
 
         const std::string name = body["name"].get<std::string>();
@@ -333,7 +333,7 @@ Response handle_items_collection(
         return item_response(201, created);
     }
 
-    Response response = error_response(405, "method not allowed");
+    Response response = error_response(405, "Method Not Allowed");
     response.extra_headers.emplace_back("Allow", "GET, POST");
 
     return response;
@@ -350,7 +350,7 @@ Response handle_get_item(
     const auto item = storage.get(id);
 
     if (!item.has_value()) {
-        return error_response(404, "item not found");
+        return error_response(404, "Not Found");
     }
 
     return item_response(200, *item);
@@ -368,23 +368,23 @@ Response handle_put_item(
     json body;
 
     if (!parse_json_body(request, body)) {
-        return error_response(400, "invalid JSON object");
+        return error_response(400, "Invalid JSON");
     }
 
     if (!body.contains("name") || !body["name"].is_string()) {
-        return error_response(400, "name must be a string");
+        return error_response(400, "Name must be a string");
     }
 
     std::int64_t value = 0;
 
     if (!get_int64(body, "value", value)) {
-        return error_response(400, "value must be an integer");
+        return error_response(400, "Value must be an integer");
     }
 
     std::optional<std::uint64_t> version;
 
     if (!get_version(body, version)) {
-        return error_response(400, "invalid version");
+        return error_response(400, "Invalid version");
     }
 
     const auto result = storage.update(
@@ -413,7 +413,7 @@ Response handle_patch_item(
     json body;
 
     if (!parse_json_body(request, body)) {
-        return error_response(400, "invalid JSON object");
+        return error_response(400, "Invalid JSON");
     }
 
     std::optional<std::string> name;
@@ -422,7 +422,7 @@ Response handle_patch_item(
 
     if (body.contains("name")) {
         if (!body["name"].is_string()) {
-            return error_response(400, "name must be a string");
+            return error_response(400, "Name must be a string");
         }
 
         name = body["name"].get<std::string>();
@@ -432,14 +432,14 @@ Response handle_patch_item(
         std::int64_t parsed_value = 0;
 
         if (!get_int64(body, "value", parsed_value)) {
-            return error_response(400, "value must be an integer");
+            return error_response(400, "Value must be an integer");
         }
 
         value = parsed_value;
     }
 
     if (!get_version(body, version)) {
-        return error_response(400, "invalid version");
+        return error_response(400, "Invalid version");
     }
 
     const auto result = storage.patch(
@@ -467,7 +467,7 @@ Response handle_delete_item(
     const StorageStatus status = storage.remove(id);
 
     if (status == StorageStatus::NotFound) {
-        return error_response(404, "item not found");
+        return error_response(404, "Not Found");
     }
 
     return json_response(204, "");
@@ -485,13 +485,13 @@ Response handle_increment(
     json body;
 
     if (!parse_json_body(request, body)) {
-        return error_response(400, "invalid JSON object");
+        return error_response(400, "Invalid JSON");
     }
 
     std::int64_t delta = 0;
 
     if (!get_int64(body, "delta", delta)) {
-        return error_response(400, "delta must be an integer");
+        return error_response(400, "Delta must be an integer");
     }
 
     const auto result = storage.increment(id, delta);
@@ -525,13 +525,13 @@ Response handle_request(
         const ItemRoute route = parse_item_route(request.path);
 
         if (route.type == ItemRouteType::Invalid) {
-            return error_response(404, "not found");
+            return error_response(404, "Not Found");
         }
 
         if (route.type == ItemRouteType::Increment) {
             if (request.method != Method::Post) {
                 Response response =
-                    error_response(405, "method not allowed");
+                    error_response(405, "Method Not Allowed");
 
                 response.extra_headers.emplace_back("Allow", "POST");
                 return response;
@@ -555,7 +555,7 @@ Response handle_request(
 
             default: {
                 Response response =
-                    error_response(405, "method not allowed");
+                    error_response(405, "Method Not Allowed");
 
                 response.extra_headers.emplace_back(
                     "Allow",
@@ -566,7 +566,7 @@ Response handle_request(
             }
         }
     } catch (const std::exception&) {
-        return error_response(500, "internal server error");
+        return error_response(500, "Internal Server Error");
     }
 }
 
